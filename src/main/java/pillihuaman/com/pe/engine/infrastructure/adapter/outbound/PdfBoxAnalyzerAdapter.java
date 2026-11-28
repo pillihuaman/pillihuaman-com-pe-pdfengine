@@ -145,6 +145,7 @@ public class PdfBoxAnalyzerAdapter implements PdfAnalyzerPort {
 
         return elements;
     }
+
     private void addWordElement(List<TextElement> elements, List<TextPosition> word) {
         if (word == null || word.isEmpty()) return;
         TextPosition first = word.get(0);
@@ -156,12 +157,22 @@ public class PdfBoxAnalyzerAdapter implements PdfAnalyzerPort {
             if (tp.getUnicode() != null) text.append(tp.getUnicode());
             widthPt += tp.getWidthDirAdj();
         }
+
+        String textStr = text.toString().trim();
+        if (textStr.matches("^[\\.\\s]+$")) {
+            return;
+        }
+
         String fontName = (first.getFont() != null && first.getFont().getName() != null)
                 ? first.getFont().getName() : "Helvetica";
+        if (fontName.contains("Identity-H") && textStr.length() <= 2) {
+            return;
+        }
 
+        // Si pasa los filtros, agregamos el elemento
         elements.add(new TextElement(
                 UUID.randomUUID().toString(),
-                text.toString().trim(),
+                textStr,                   // Usamos textStr que ya está limpio y filtrado
                 first.getXDirAdj(),        // left (pt)
                 first.getYDirAdj(),        // top = baseline (pt)
                 widthPt,                   // width (pt)
@@ -175,7 +186,6 @@ public class PdfBoxAnalyzerAdapter implements PdfAnalyzerPort {
                 null, null, null, null
         ));
     }
-
     private List<TextElement> scaleToPx(List<TextElement> rawElements) {
         List<TextElement> px = new ArrayList<>(rawElements.size());
         for (TextElement e : rawElements) {

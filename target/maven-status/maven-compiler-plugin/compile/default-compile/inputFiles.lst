@@ -26,6 +26,8 @@ D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\application\service\MeasurementEngineService.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\application\service\PdfEditorService.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\application\service\PdfService.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\application\service\PdfTranslationOrchestrator.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\application\service\TranslationConfidenceEvaluator.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\application\service\WhatsAppService.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\document\application\port\inbound\PdfGenerationUseCase.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\document\application\port\outbound\PdfRendererPort.java
@@ -59,6 +61,9 @@ D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\PdfMetadata.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\PdfPageContent.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\TextElement.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\TranslatedDocument.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\TranslatedElement.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\TranslatedPage.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\WhatsAppContact.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\WhatsAppEvent.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\domain\model\WhatsAppMessage.java
@@ -83,6 +88,8 @@ D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\PdfBoxAnalyzerAdapter.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\PdfBoxToHtmlAdapter.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\PdfEditorHtmlBuilder.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\PdfPageRenderer.java
+D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\PdfToCssTranslator.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\persistence\measurement\CustomerBiometricProfileEntity.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\persistence\measurement\CustomerBiometricProfileMongoAdapter.java
 D:\Config\TestAzure\Back-end\pillihuaman-com-pe-engine\src\main\java\pillihuaman\com\pe\engine\infrastructure\adapter\outbound\persistence\measurement\CustomerBiometricProfileRepository.java

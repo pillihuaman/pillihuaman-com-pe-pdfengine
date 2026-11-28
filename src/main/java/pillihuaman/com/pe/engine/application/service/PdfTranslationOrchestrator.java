@@ -17,7 +17,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PdfTranslationOrchestrator {
 
-    private static final String PROMPT_DELTA_CORRECTOR = "PDF_CSS_DELTA_CORRECTOR_V1";
+    private static final String PROMPT_DELTA_CORRECTOR = "PDF_VIS_AL_FIDELITY_V1";
     private static final String PDFJS_TEXTLAYER = "PDFJS_TEXTLAYER";
 
     private final PdfAnalyzerPort pdfAnalyzerPort;

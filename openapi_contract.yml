@@ -84,6 +84,22 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PdfFidelityRequest'
+  /private/v1/pdf/refine-n2:
+    post:
+      summary: refineN2 en PdfRestController
+      operationId: PdfRestController_refineN2
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefineN2Request'
   /private/v1/whatsapp/qr:
     get:
       summary: incomingWebhook en WhatsAppRestController

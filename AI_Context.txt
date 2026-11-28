@@ -1559,6 +1559,7 @@ public class PdfService implements PdfUseCase {
     private final PdfProcessingPort pdfProcessingPort;
 
     private final PdfAnalyzerPort pdfAnalyzerPort;
+    private final PdfTranslationOrchestrator pdfTranslationOrchestrator;
     private final PromptExternalPort promptExternalPort;
     private final AiLayoutClientAdapter aiLayoutClientAdapter;
 
@@ -1698,10 +1699,20 @@ public class PdfService implements PdfUseCase {
     }
 
     @Override
-    public Mono<TranslatedDocument> translatePdf(byte[] pdfBytes, String bearerToken) {
-        return pdfAnalyzerPort.analyzeTranslated(pdfBytes);
+    public Mono<TranslatedDocument> translatePdf(byte[] pdfBytes, String screenshotBase64, boolean skipAI, String bearerToken) {
+        return pdfTranslationOrchestrator.translate(pdfBytes, screenshotBase64, skipAI, bearerToken);
     }
 
+    @Override
+    public Mono<TranslatedDocument> refineTranslatedDocument(
+            TranslatedDocument base, String screenshotBase64, String bearerToken) {
+        if (screenshotBase64 == null || screenshotBase64.isBlank()) {
+            log.warn("Screenshot ausente; se omite refinamiento N2. Devolviendo N1.");
+            return Mono.just(base);
+        }
+        return aiLayoutClientAdapter.correctVisualDeviations(
+                base, screenshotBase64, "PDF_VIS_AL_FIDELITY_V1", bearerToken);
+    }
 
 }
 
@@ -2304,7 +2315,9 @@ public interface PdfUseCase {
 
     Mono<PdfEditableStructure> analyzeAndOptimize(byte[] pdfBytes, String bearerToken);
 
-    Mono<TranslatedDocument> translatePdf(byte[] pdfBytes, String bearerToken);
+    Mono<TranslatedDocument> translatePdf(byte[] pdfBytes, String screenshotBase64, boolean skipAI, String bearerToken);
+
+    Mono<TranslatedDocument> refineTranslatedDocument(TranslatedDocument base, String screenshotBase64, String bearerToken);
 
     Mono<byte[]> updateDocumentContent(PdfEditableRequest request);
 
@@ -3488,13 +3501,15 @@ public class PdfRestController {
     @PostMapping(value = "/translate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Mono<RespBase<TranslatedDocument>> translate(
             @RequestPart("file") Mono<FilePart> filePartMono,
+            @RequestPart(value = "screenshot", required = false) String screenshotBase64,
+            @RequestParam(value = "skipAI", defaultValue = "false") boolean skipAI,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String bearerToken) {
         return Mono.deferContextual(ctx -> {
             String tenantId = ctx.getOrDefault(TenantWebFilter.TENANT_KEY, "DEFAULT");
             log.info("PDF translate requested for tenant: {}", tenantId);
             return filePartMono
                     .flatMap(this::mapToFileBytes)
-                    .flatMap(bytes -> pdfUseCase.translatePdf(bytes, bearerToken))
+                    .flatMap(bytes -> pdfUseCase.translatePdf(bytes, screenshotBase64, skipAI, bearerToken))
                     .map(result -> new RespBase<TranslatedDocument>().ok(result));
         });
     }
@@ -3549,7 +3564,14 @@ public class PdfRestController {
     }
     public record RefineN2Request(TranslatedDocument base, String screenshot) {}
 
+    @PostMapping(value = "/refine-n2", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<RespBase<TranslatedDocument>> refineN2(
+            @RequestBody RefineN2Request request,
+            @RequestHeader(HttpHeaders.AUTHORIZATION) String bearerToken) {
 
+        return pdfUseCase.refineTranslatedDocument(request.base(), request.screenshot(), bearerToken)
+                .map(result -> new RespBase<TranslatedDocument>().ok(result));
+    }
 }
 
 ===================================================
@@ -5303,6 +5325,7 @@ public class PdfBoxAnalyzerAdapter implements PdfAnalyzerPort {
 
         return elements;
     }
+
     private void addWordElement(List<TextElement> elements, List<TextPosition> word) {
         if (word == null || word.isEmpty()) return;
         TextPosition first = word.get(0);
@@ -5314,12 +5337,22 @@ public class PdfBoxAnalyzerAdapter implements PdfAnalyzerPort {
             if (tp.getUnicode() != null) text.append(tp.getUnicode());
             widthPt += tp.getWidthDirAdj();
         }
+
+        String textStr = text.toString().trim();
+        if (textStr.matches("^[\\.\\s]+$")) {
+            return;
+        }
+
         String fontName = (first.getFont() != null && first.getFont().getName() != null)
                 ? first.getFont().getName() : "Helvetica";
+        if (fontName.contains("Identity-H") && textStr.length() <= 2) {
+            return;
+        }
 
+        // Si pasa los filtros, agregamos el elemento
         elements.add(new TextElement(
                 UUID.randomUUID().toString(),
-                text.toString().trim(),
+                textStr,                   // Usamos textStr que ya está limpio y filtrado
                 first.getXDirAdj(),        // left (pt)
                 first.getYDirAdj(),        // top = baseline (pt)
                 widthPt,                   // width (pt)
@@ -5333,7 +5366,6 @@ public class PdfBoxAnalyzerAdapter implements PdfAnalyzerPort {
                 null, null, null, null
         ));
     }
-
     private List<TextElement> scaleToPx(List<TextElement> rawElements) {
         List<TextElement> px = new ArrayList<>(rawElements.size());
         for (TextElement e : rawElements) {
@@ -6802,6 +6834,22 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PdfFidelityRequest'
+  /private/v1/pdf/refine-n2:
+    post:
+      summary: refineN2 en PdfRestController
+      operationId: PdfRestController_refineN2
+      responses:
+        '200':
+          description: Operación exitosa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefineN2Request'
   /private/v1/whatsapp/qr:
     get:
       summary: incomingWebhook en WhatsAppRestController
@@ -10555,6 +10603,107 @@ public record TranslatedElement(
         boolean isItalic,
         String resourceReference
 ) implements Serializable {
+}
+
+
+===================================================
+FILE: src/main/java/pillihuaman/com/pe/engine/application/service/PdfTranslationOrchestrator.java
+===================================================
+
+package pillihuaman.com.pe.engine.application.service;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import pillihuaman.com.pe.engine.application.port.outbound.PdfAnalyzerPort;
+import pillihuaman.com.pe.engine.domain.model.TranslatedDocument;
+import pillihuaman.com.pe.engine.domain.model.TranslatedPage;
+import pillihuaman.com.pe.engine.infrastructure.adapter.outbound.external.AiLayoutClientAdapter;
+import reactor.core.publisher.Mono;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PdfTranslationOrchestrator {
+
+    private static final String PROMPT_DELTA_CORRECTOR = "PDF_VIS_AL_FIDELITY_V1";
+    private static final String PDFJS_TEXTLAYER = "PDFJS_TEXTLAYER";
+
+    private final PdfAnalyzerPort pdfAnalyzerPort;
+    private final AiLayoutClientAdapter aiLayoutClientAdapter;
+    private final TranslationConfidenceEvaluator confidenceEvaluator;
+
+    public Mono<TranslatedDocument> translate(byte[] pdfBytes, String screenshotBase64, boolean skipAI, String bearerToken) {
+        return pdfAnalyzerPort.analyzeTranslated(pdfBytes)
+                .flatMap(n1Doc -> {
+                    if (skipAI || screenshotBase64 == null || screenshotBase64.isBlank()) {
+                        return Mono.just(n1Doc);
+                    }
+                    return aiLayoutClientAdapter.correctVisualDeviations(
+                                    n1Doc, screenshotBase64, PROMPT_DELTA_CORRECTOR, bearerToken)
+                            .onErrorResume(e -> {
+                                log.warn("Fallo N2, usando N1: {}", e.getMessage());
+                                return Mono.just(n1Doc);
+                            });
+                })
+                .flatMap(n2Doc -> {
+                    String strategy = confidenceEvaluator.decide(n2Doc, pdfBytes);
+                    if (PDFJS_TEXTLAYER.equals(strategy)) {
+                        return Mono.just(toPdfJsFallback(n2Doc));
+                    }
+                    return Mono.just(n2Doc);
+                });
+    }
+
+    private TranslatedDocument toPdfJsFallback(TranslatedDocument doc) {
+        List<TranslatedPage> pages = new ArrayList<>();
+        for (TranslatedPage page : doc.pages()) {
+            pages.add(new TranslatedPage(page.pageNumber(), page.widthPx(), page.heightPx(),
+                    page.backgroundImageBase64(), List.of()));
+        }
+        return new TranslatedDocument(doc.documentId(), PDFJS_TEXTLAYER, pages);
+    }
+}
+
+
+===================================================
+FILE: src/main/java/pillihuaman/com/pe/engine/application/service/TranslationConfidenceEvaluator.java
+===================================================
+
+package pillihuaman.com.pe.engine.application.service;
+
+import org.springframework.stereotype.Component;
+import pillihuaman.com.pe.engine.domain.model.TranslatedDocument;
+import pillihuaman.com.pe.engine.domain.model.TranslatedElement;
+import pillihuaman.com.pe.engine.domain.model.TranslatedPage;
+
+@Component
+public class TranslationConfidenceEvaluator {
+
+    private static final String HTML_CSS = "HTML_CSS";
+    private static final String PDFJS_TEXTLAYER = "PDFJS_TEXTLAYER";
+
+    public String decide(TranslatedDocument doc, byte[] originalPdfBytes) {
+        if (doc == null || doc.pages() == null || doc.pages().isEmpty()) {
+            return PDFJS_TEXTLAYER;
+        }
+
+        boolean hasAnyElement = false;
+        for (TranslatedPage page : doc.pages()) {
+            for (TranslatedElement element : page.elements()) {
+                hasAnyElement = true;
+                if (element.x() < 0 || element.y() < 0
+                        || element.x() > page.widthPx() || element.y() > page.heightPx()) {
+                    return PDFJS_TEXTLAYER;
+                }
+            }
+        }
+
+        return hasAnyElement ? HTML_CSS : PDFJS_TEXTLAYER;
+    }
 }
 
 

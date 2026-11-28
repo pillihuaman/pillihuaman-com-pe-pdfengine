@@ -180,7 +180,7 @@ public class PdfService implements PdfUseCase {
             return Mono.just(base);
         }
         return aiLayoutClientAdapter.correctVisualDeviations(
-                base, screenshotBase64, "PDF_CSS_DELTA_CORRECTOR_V1", bearerToken);
+                base, screenshotBase64, "PDF_VIS_AL_FIDELITY_V1", bearerToken);
     }
 
 }
