@@ -8,6 +8,7 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
         <version>4.0.0-M1</version>
+        <relativePath/>
     </parent>
 
     <groupId>pillihuaman.com.pe</groupId>
@@ -15,7 +16,7 @@
     <version>1.0.0-SNAPSHOT</version>
 
     <properties>
-        <java.version>25</java.version>
+        <java.version>17</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <mapstruct.version>1.6.3</mapstruct.version>
         <pdfbox.version>3.0.3</pdfbox.version>
