@@ -19,6 +19,11 @@ public interface PdfUseCase {
 
     Mono<TranslatedDocument> refineTranslatedDocument(TranslatedDocument base, String screenshotBase64, String bearerToken);
 
+    /**
+     * @deprecated Produce duplicidad de texto sobre el PDF original. Usar
+     *     {@link pillihuaman.com.pe.engine.application.port.inbound.PdfEditorUseCase#exportPdf}.
+     */
+    @Deprecated
     Mono<byte[]> updateDocumentContent(PdfEditableRequest request);
 
 

@@ -30,7 +30,7 @@ public record TextElement(
         float fontSize,
 
         @JsonProperty("fontName")
-        @JsonAlias({"font_family", "font"})
+        @JsonAlias({"font_family", "font", "fontFamily"})
         String fontName,
 
         @JsonProperty("fontWeight")

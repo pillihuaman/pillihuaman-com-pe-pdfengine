@@ -9,6 +9,7 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.apache.pdfbox.pdmodel.font.PDFontDescriptor;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
@@ -18,6 +19,7 @@ import pillihuaman.com.pe.engine.domain.exception.BusinessLogicException;
 import pillihuaman.com.pe.engine.domain.model.GraphicElement;
 import pillihuaman.com.pe.engine.domain.model.PdfDocument;
 import pillihuaman.com.pe.engine.domain.model.PdfEditableStructure;
+import pillihuaman.com.pe.engine.domain.model.PdfPageContent;
 import pillihuaman.com.pe.engine.domain.model.TextElement;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -30,8 +32,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Enterprise PDF Processing Adapter using Apache PDFBox 3.0.3.
@@ -42,6 +46,9 @@ import java.util.UUID;
 public class PdfBoxAdapter implements PdfProcessingPort {
 
     private static final float PX_TO_PT = 0.75f; // 72 DPI (PDF) / 96 DPI (Web)
+    private static final float DEFAULT_FONT_SIZE_PX = 12f;
+    private static final Map<Standard14Fonts.FontName, PDType1Font> FONT_CACHE =
+            new ConcurrentHashMap<>();
     private static final Map<String, Standard14Fonts.FontName> FONT_MAP =
             Map.of(
                     "Arial", Standard14Fonts.FontName.HELVETICA,
@@ -81,58 +88,266 @@ public class PdfBoxAdapter implements PdfProcessingPort {
             PdfEditableStructure structure,
             byte[] templateBytes
     ) {
-
-        return Mono.fromCallable(() -> {
-
-                    try (PDDocument doc = Loader.loadPDF(templateBytes)) {
-
-                        for (var pageData : structure.pages()) {
-
-                            PDPage page = doc.getPage(pageData.pageNumber() - 1);
-
-                            float pageHeight = page.getMediaBox().getHeight();
-
-                            try (PDPageContentStream stream =
-                                         new PDPageContentStream(
-                                                 doc,
-                                                 page,
-                                                 PDPageContentStream.AppendMode.APPEND,
-                                                 true,
-                                                 true
-                                         )) {
-
-                                for (TextElement el : pageData.elements()) {
-
-                                    stream.beginText();
-
-                                    stream.setFont(
-                                            new PDType1Font(Standard14Fonts.FontName.HELVETICA),
-                                            el.fontSize() * 0.75f
-                                    );
-
-                                    stream.newLineAtOffset(
-                                            el.left() * 0.75f,
-                                            pageHeight - (el.top() * 0.75f)
-                                    );
-
-                                    stream.showText(
-                                            el.text() != null ? el.text() : ""
-                                    );
-
-                                    stream.endText();
-                                }
-                            }
-                        }
-
-                        ByteArrayOutputStream out = new ByteArrayOutputStream();
-
-                        doc.save(out);
-
-                        return out.toByteArray();
-                    }
-                })
-
+        return Mono.fromCallable(() -> redrawWithTemplateSync(structure, templateBytes))
                 .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Superpone los elementos editables sobre el PDF original respetando la geometría real de la página.
+     *
+     * <p>Reglas aplicadas:
+     *
+     * <ul>
+     *   <li>El PDF original se valida antes de abrirlo (firma {@code %PDF-} + tamaño mínimo).
+     *   <li>La escala se deriva de {@code pageData.width()/height()} contra el CropBox real, en lugar de
+     *       asumir 0.75 (que solo es correcto para A4 a 96 dpi sin rotación).
+     *   <li>La fuente se resuelve desde el payload (Times/Helvetica/Courier y variantes bold/italic).
+     *   <li>El desplazamiento vertical usa la baseline tipográfica (ascender + half-leading), no el borde
+     *       superior de la caja, que es lo que provoca el salto respecto a la vista web.
+     * </ul>
+     */
+    private byte[] redrawWithTemplateSync(
+            PdfEditableStructure structure, byte[] templateBytes) throws IOException {
+
+        validateTemplate(templateBytes);
+
+        if (structure == null || structure.pages() == null || structure.pages().isEmpty()) {
+            throw new BusinessLogicException("La estructura editable no contiene páginas.");
+        }
+
+        try (PDDocument doc = Loader.loadPDF(new RandomAccessReadBuffer(templateBytes))) {
+
+            final int pageCount = doc.getNumberOfPages();
+
+            if (pageCount == 0) {
+                throw new BusinessLogicException("El PDF original no contiene páginas.");
+            }
+
+            for (PdfPageContent pageData : structure.pages()) {
+
+                if (pageData == null) {
+                    continue;
+                }
+
+                final int index = pageData.pageNumber() - 1;
+
+                if (index < 0 || index >= pageCount) {
+                    log.warn("Página {} fuera de rango (el PDF tiene {} páginas). Se omite.",
+                            pageData.pageNumber(), pageCount);
+                    continue;
+                }
+
+                drawPage(doc, doc.getPage(index), pageData);
+            }
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    private void validateTemplate(byte[] templateBytes) {
+        if (templateBytes == null || templateBytes.length < 64) {
+            throw new BusinessLogicException(
+                    "base64OriginalPdf inválido o truncado: no es un PDF completo.");
+        }
+        if (templateBytes[0] != '%'
+                || templateBytes[1] != 'P'
+                || templateBytes[2] != 'D'
+                || templateBytes[3] != 'F'
+                || templateBytes[4] != '-') {
+            throw new BusinessLogicException(
+                    "base64OriginalPdf no contiene un PDF válido (falta la firma %PDF-).");
+        }
+    }
+
+    private void drawPage(PDDocument doc, PDPage page, PdfPageContent pageData) throws IOException {
+
+        final PDRectangle box = resolveBox(page);
+        final int rotation = ((page.getRotation() % 360) + 360) % 360;
+
+        if (rotation != 0) {
+            log.warn("Página {} con rotación {}°: el mapeo de coordenadas puede requerir ajuste manual.",
+                    pageData.pageNumber(), rotation);
+        }
+
+        if (pageData.elements() == null || pageData.elements().isEmpty()) {
+            return;
+        }
+
+        final float scaleX = resolveScale(box.getWidth(), pageData.width());
+        final float scaleY = resolveScale(box.getHeight(), pageData.height());
+
+        try (PDPageContentStream stream =
+                     new PDPageContentStream(
+                             doc,
+                             page,
+                             PDPageContentStream.AppendMode.APPEND,
+                             true,
+                             true
+                     )) {
+
+            for (TextElement el : pageData.elements()) {
+                drawTextElement(stream, box, el, scaleX, scaleY);
+            }
+        }
+    }
+
+    private void drawTextElement(
+            PDPageContentStream stream, PDRectangle box, TextElement el, float scaleX, float scaleY)
+            throws IOException {
+
+        if (el == null || el.text() == null || el.text().isBlank()) {
+            return;
+        }
+
+        final String text = sanitizeForType1(el.text());
+
+        if (text.isBlank()) {
+            return;
+        }
+
+        final PDFont font = resolveFont(el);
+        final float fontSizePx = el.fontSize() > 0 ? el.fontSize() : DEFAULT_FONT_SIZE_PX;
+        final float fontSizePt = fontSizePx * scaleY;
+
+        final float x = box.getLowerLeftX() + (el.left() * scaleX);
+        final float y = box.getUpperRightY()
+                - (el.top() * scaleY)
+                - (baselineOffsetPx(font, el, fontSizePx) * scaleY);
+
+        stream.beginText();
+        stream.setFont(font, fontSizePt);
+        stream.newLineAtOffset(x, y);
+        stream.showText(text);
+        stream.endText();
+    }
+
+    /** Escala real cliente→PDF (0.75 para A4@96dpi, pero derivada y no asumida). */
+    private float resolveScale(float targetPt, float sourcePx) {
+        return sourcePx > 0f ? targetPt / sourcePx : PX_TO_PT;
+    }
+
+    private PDRectangle resolveBox(PDPage page) {
+        final PDRectangle cropBox = page.getCropBox();
+        if (cropBox == null || cropBox.getWidth() <= 0f || cropBox.getHeight() <= 0f) {
+            return page.getMediaBox();
+        }
+        return cropBox;
+    }
+
+    /**
+     * Distancia desde el borde superior de la caja hasta la baseline del texto, emulando el layout del
+     * navegador: half-leading + ascender.
+     */
+    private float baselineOffsetPx(PDFont font, TextElement el, float fontSizePx) {
+
+        final PDFontDescriptor descriptor = font.getFontDescriptor();
+
+        float ascent = descriptor == null ? 0f : descriptor.getAscent() / 1000f;
+        float descent = descriptor == null ? 0f : Math.abs(descriptor.getDescent()) / 1000f;
+
+        if (ascent <= 0f) {
+            ascent = 0.8f;
+        }
+        if (descent <= 0f) {
+            descent = 0.2f;
+        }
+
+        final float lineHeightPx = parseFloat(el.lineHeight(), fontSizePx);
+        final float halfLeading = Math.max(0f, (lineHeightPx - ((ascent + descent) * fontSizePx)) / 2f);
+
+        return halfLeading + (ascent * fontSizePx);
+    }
+
+    private float parseFloat(String value, float fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Float.parseFloat(value.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private PDFont resolveFont(TextElement el) {
+
+        final String name = el.fontName() == null ? "" : el.fontName().toLowerCase(Locale.ROOT);
+
+        final boolean bold = "bold".equalsIgnoreCase(el.fontWeight())
+                || name.contains("bold")
+                || name.contains("black")
+                || name.contains("heavy");
+        final boolean italic = el.isItalic()
+                || name.contains("italic")
+                || name.contains("oblique");
+
+        final Standard14Fonts.FontName fontName;
+
+        if (name.contains("times") || name.contains("serif") || name.contains("roman")) {
+            fontName = bold && italic
+                    ? Standard14Fonts.FontName.TIMES_BOLD_ITALIC
+                    : bold
+                    ? Standard14Fonts.FontName.TIMES_BOLD
+                    : italic
+                    ? Standard14Fonts.FontName.TIMES_ITALIC
+                    : Standard14Fonts.FontName.TIMES_ROMAN;
+        } else if (name.contains("courier") || name.contains("mono")) {
+            fontName = bold && italic
+                    ? Standard14Fonts.FontName.COURIER_BOLD_OBLIQUE
+                    : bold
+                    ? Standard14Fonts.FontName.COURIER_BOLD
+                    : italic
+                    ? Standard14Fonts.FontName.COURIER_OBLIQUE
+                    : Standard14Fonts.FontName.COURIER;
+        } else {
+            fontName = bold && italic
+                    ? Standard14Fonts.FontName.HELVETICA_BOLD_OBLIQUE
+                    : bold
+                    ? Standard14Fonts.FontName.HELVETICA_BOLD
+                    : italic
+                    ? Standard14Fonts.FontName.HELVETICA_OBLIQUE
+                    : Standard14Fonts.FontName.HELVETICA;
+        }
+
+        return FONT_CACHE.computeIfAbsent(fontName, PDType1Font::new);
+    }
+
+    /**
+     * Normaliza el texto para fuentes Type1/WinAnsi: sin saltos de línea, sin controles y con
+     * transliteración de los caracteres tipográficos que WinAnsi no soporta.
+     */
+    private String sanitizeForType1(String raw) {
+
+        final StringBuilder out = new StringBuilder(raw.length());
+
+        for (int i = 0; i < raw.length(); i++) {
+            final char c = raw.charAt(i);
+
+            if (c == '\r' || c == '\n' || c == '\t' || c == '\u00A0') {
+                out.append(' ');
+                continue;
+            }
+            if (Character.isISOControl(c)) {
+                continue;
+            }
+            out.append(c <= '\u00FF' ? c : transliterate(c));
+        }
+
+        return out.toString();
+    }
+
+    private char transliterate(char c) {
+        return switch (c) {
+            case '\u2018', '\u2019', '\u201A', '\u2032' -> '\'';
+            case '\u201C', '\u201D', '\u201E', '\u2033' -> '"';
+            case '\u2013', '\u2014', '\u2212' -> '-';
+            case '\u2022' -> '*';
+            case '\u2026' -> '.';
+            case '\u20AC' -> 'E';
+            default -> '?';
+        };
     }
 
     private void drawOriginalGraphic(PDPageContentStream stream, GraphicElement graph, float pageHeight) throws IOException {
@@ -243,7 +458,7 @@ public class PdfBoxAdapter implements PdfProcessingPort {
 
     private void renderPrecisionImageFromElement(
             PDDocument doc, PDPageContentStream stream, TextElement el, float pageHeight) {
-        // 
+        //
         String ref = el.resourceReference();
         if (ref == null || ref.isEmpty() || !ref.contains(",")) return;
 
@@ -282,7 +497,7 @@ public class PdfBoxAdapter implements PdfProcessingPort {
     private void renderPrecisionImage(
             PDDocument doc, PDPageContentStream stream, GraphicElement graphic, float pageHeight)
             throws IOException {
-        // 
+        //
         String ref = graphic.resourceReference();
         if (ref == null || ref.isEmpty() || "IMG_DATA_STUB".equals(ref)) return;
 

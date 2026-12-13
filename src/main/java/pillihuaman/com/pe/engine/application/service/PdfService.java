@@ -100,6 +100,8 @@ public class PdfService implements PdfUseCase {
         });
     }
 
+    /** @deprecated ver {@link #updateDocumentContent} en {@link PdfUseCase}. */
+    @Deprecated
     @Override
     public Mono<byte[]> updateDocumentContent(PdfEditableRequest request) {
         return Mono.fromCallable(

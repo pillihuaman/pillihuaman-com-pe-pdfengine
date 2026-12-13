@@ -31,6 +31,10 @@ public class PdfRestController {
     private final PdfUseCase pdfUseCase;
     private final PdfAnalyzerPort pdfAnalyzerPort;
 
+    private static final String DEPRECATED_OVERLAY_MESSAGE =
+            "/pdf/update-content está deprecado: superpone los elementos sobre el PDF original y produce"
+                    + " duplicidad de texto. Migrar a POST /private/v1/pdf/editor/export.";
+
     /**
      * Combina múltiples PDFs e imágenes y devuelve un único PDF descargable.
      */
@@ -80,13 +84,23 @@ public class PdfRestController {
     }
 
 
+    /**
+     * @deprecated Superponer elementos sobre el original duplica el texto y es sensible a la geometría
+     *     de origen. Usar {@code POST /private/v1/pdf/editor/export}, que regenera el PDF desde el HTML
+     *     editado. Se mantiene por compatibilidad con clientes existentes.
+     */
+    @Deprecated
+    @SuppressWarnings("deprecation")
     @PutMapping(value = "/update-content",
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_PDF_VALUE)
     public Mono<ResponseEntity<byte[]>> updateContent(@RequestBody PdfEditableRequest request) {
+        log.warn(DEPRECATED_OVERLAY_MESSAGE);
         return pdfUseCase.updateDocumentContent(request)
                 .map(bytes -> ResponseEntity.ok()
                         .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PDF_VALUE)
+                        .header("Deprecation", "true")
+                        .header("Link", "</private/v1/pdf/editor/export>; rel=\"successor-version\"")
                         .body(bytes));
     }
 

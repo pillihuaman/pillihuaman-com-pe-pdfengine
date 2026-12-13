@@ -61,6 +61,11 @@ public class PdfEditorService implements PdfEditorUseCase {
             return Mono.error(new BusinessLogicException("No se proporcionaron páginas para exportar."));
         }
 
+        if (request.pageHtmls().stream().anyMatch(html -> html == null || html.isBlank())) {
+            return Mono.error(new BusinessLogicException(
+                    "Todas las páginas deben contener HTML: se recibió al menos una página vacía."));
+        }
+
         return Flux.fromIterable(request.pageHtmls())
                 .flatMapSequential(html -> pdfRendererPort.render(html)
                         .map(bytes -> new PdfDocument(
@@ -68,7 +73,8 @@ public class PdfEditorService implements PdfEditorUseCase {
                 .collectList()
                 .flatMap(pdfProcessingPort::merge)
                 .map(PdfDocument::content)
-                .doOnSuccess(bytes -> log.info("PDF exportado desde el editor: {} bytes", bytes.length))
+                .doOnSuccess(bytes -> log.info("PDF exportado desde el editor: {} páginas -> {} bytes",
+                        request.pageHtmls().size(), bytes.length))
                 .doOnError(e -> log.error("Error exportando PDF desde el editor: {}", e.getMessage(), e));
     }
 

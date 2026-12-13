@@ -10,6 +10,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,8 +24,18 @@ public class HtmlToPdfAdapter implements PdfRendererPort {
 
     private final String baseUri;
 
+    /** A4 en puntos (210 x 297 mm) y sin margen: el editor ya posiciona en px absolutos. */
+    private static final String DEFAULT_PAGE_CSS =
+            "<style>@page { size: 210mm 297mm; margin: 0; }</style>";
+
     public HtmlToPdfAdapter(final PdfRendererConfig.PdfRendererSettings settings) {
-        this.baseUri = settings.baseUri();
+        final String configured = settings.baseUri();
+        if (configured == null || configured.isBlank()) {
+            this.baseUri = PdfRendererConfig.DEFAULT_BASE_URI;
+        } else {
+            // openhtmltopdf resuelve rutas relativas solo si el baseUri termina en '/'
+            this.baseUri = configured.endsWith("/") ? configured : configured + "/";
+        }
     }
     @Override
     public Mono<byte[]> render(final String processedHtml) {
@@ -40,7 +51,7 @@ public class HtmlToPdfAdapter implements PdfRendererPort {
                     try {
                         final PdfRendererBuilder builder = new PdfRendererBuilder();
                         builder.useFastMode();
-                        builder.withHtmlContent(safeHtml, null);
+                        builder.withHtmlContent(safeHtml, baseUri);
                         builder.toStream(outputStream);
                         builder.run();
                         return outputStream.toByteArray();
@@ -91,7 +102,14 @@ public class HtmlToPdfAdapter implements PdfRendererPort {
         // Remover los <style> del body para que no se impriman como texto
         cleaned = matcher.replaceAll("");
 
-        // 6. Empaquetar todo en un documento XHTML estricto (estilos en el head)
+        // 7. Si el cliente no define @page, fijar A4 sin márgenes (el editor posiciona en px absolutos)
+        final String lowerStyles = styles.toString().toLowerCase(Locale.ROOT);
+        final String lowerCleaned = cleaned.toLowerCase(Locale.ROOT);
+        if (!lowerStyles.contains("@page") && !lowerCleaned.contains("@page")) {
+            styles.append(DEFAULT_PAGE_CSS);
+        }
+
+        // 8. Empaquetar todo en un documento XHTML estricto (estilos en el head)
         String lower = cleaned.toLowerCase().trim();
         if (!lower.startsWith("<!doctype") && !lower.startsWith("<html")) {
             return "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"/>"
