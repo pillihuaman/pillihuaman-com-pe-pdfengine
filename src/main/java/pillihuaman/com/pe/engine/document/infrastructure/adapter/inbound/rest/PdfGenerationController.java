@@ -37,7 +37,7 @@ public class PdfGenerationController {
 
     private final PdfGenerationUseCase pdfGenerationUseCase;
 
-    @PostMapping(value = "/document", produces = MediaType.APPLICATION_PDF_VALUE)
+    @PostMapping(value = "/document")
     public Mono<ResponseEntity<byte[]>> generateDocument(
             @RequestBody final PdfGenerationRequest request,
             @RequestHeader(HttpHeaders.AUTHORIZATION) final String bearerToken) {
