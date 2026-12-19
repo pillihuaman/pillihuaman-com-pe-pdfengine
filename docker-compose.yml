@@ -2,21 +2,33 @@ services:
   postgres:
     image: postgres:16
     container_name: evolution_postgres
-    restart: always
+    restart: unless-stopped
     environment:
       POSTGRES_DB: evolution_db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
       - "5432:5432"
+    volumes:
+      - evolution_pg_data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 2G
 
   redis:
     image: redis:alpine
     container_name: redis_container
-    restart: always
+    restart: unless-stopped
     ports:
       - "6379:6379"
     command: redis-server --requirepass "root1234" --appendonly yes
+    volumes:
+      - evolution_redis_data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 2G
 
   evolution_api:
     image: evoapicloud/evolution-api:v2.3.7
@@ -24,7 +36,7 @@ services:
     depends_on:
       - postgres
       - redis
-    restart: always
+    restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
@@ -52,6 +64,27 @@ services:
       WEBHOOK_EVENTS: "QRCODE_UPDATED,CONNECTION_UPDATE,MESSAGES_UPSERT,MESSAGES_UPDATE,CHATS_UPSERT,CONTACTS_UPSERT,PRESENCE_UPDATE"
 
       SYNC_FULL_HISTORY: "false"
-
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    container_name: engine_gotenberg
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      CHROMIUM_DISABLE_ROUTES: "false"
+      LOG_LEVEL: "info"
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+
+volumes:
+  evolution_pg_data:
+  evolution_redis_data:
